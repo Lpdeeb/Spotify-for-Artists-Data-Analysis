@@ -1,0 +1,612 @@
+---
+output:
+  pdf_document:
+    latex_engine: xelatex
+  html_document:
+    df_print: paged
+mainfont: Helvetica
+header-includes:
+  - \usepackage{xcolor}
+  - \definecolor{accent}{HTML}{257DE0}
+  - \widowpenalty=10000
+  - \clubpenalty=10000
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 7, fig.height = 4)
+library(tidyverse)
+
+theme_set(theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold"),
+        plot.title.position = "plot"))
+
+accent <- "#257de0"
+```
+
+
+\begin{titlepage}
+\centering
+\vspace*{2cm}
+{\color{accent}\rule{\linewidth}{2pt}}\\[0.5cm]
+{\Huge\bfseries Joseph Deeb Spotify Performance Report\par}
+\vspace{0.4cm}
+{\Large What drives streams and how can they be improved?\par}
+\vspace{0.3cm}
+{\color{accent}\rule{\linewidth}{2pt}}\\[1.2cm]
+\includegraphics[width=0.45\linewidth]{JosephDeeb1}\\[1.2cm]
+{\large Prepared by Lila Deeb\par}
+\vspace{0.2cm}
+{\large December 2026\par}
+\vfill
+{\small Data source: Spotify for Artists, January 2024 -- November 2026\par}
+\end{titlepage}
+
+
+```{r packages, include=FALSE}
+library(readr)
+library(readxl)
+library(tidyverse)
+library(zoo)
+library(lubridate)
+```
+
+```{r data, include=FALSE}
+df <- read_excel("data/UPDATED_spotify_data.xlsx")
+df_s <- read_csv("data/Joseph Deeb-songs-all.csv")
+```
+
+```{r cols, include=FALSE}
+colnames(df) <- c ("date", "listeners", "monthly_listeners", "monthly_active_listeners", "super_listeners", "streams", "playlist_adds", "saves", "followers")
+```
+
+```{r clean, include=FALSE}
+df <- df %>%
+  mutate(date = as.Date(date)) %>%
+  arrange(date) %>%
+  filter(!is.na(date)) %>%
+  mutate(
+    streams_28d_avg   = rollmean(streams, k = 28, fill = NA, align = "right"),
+    month             = as.Date(cut(date, "month")),
+    super_share       = ifelse(monthly_active_listeners > 0,
+                                super_listeners / monthly_active_listeners, NA)
+  )
+```
+
+
+```{r clean2, include=FALSE}
+df_s <- df_s %>%
+  mutate(release_date = mdy(release_date))
+```
+
+```{r release, include=FALSE}
+df_s2 <- df_s %>%
+  distinct(release_date) %>%
+  pull(release_date)
+
+release_dates_sorted <- sort(df_s2)
+
+idx <- findInterval(as.numeric(df$date), as.numeric(release_dates_sorted))
+
+df <- df %>%
+  mutate(
+    days_since_release = ifelse(idx == 0, NA_real_,
+                                 as.numeric(date - release_dates_sorted[pmax(idx, 1)]))
+  )
+
+df <- df %>%
+  mutate(is_release_day = date %in% df_s2)
+
+table(df$is_release_day)
+summary(df$days_since_release)
+```
+
+```{r changepoint, include=FALSE}
+library(changepoint)
+
+library(changepoint)
+
+x  <- log1p(df$streams)
+cp <- cpt.mean(x / sd(x), method = "PELT", minseglen = 30)
+
+df <- df %>%
+  mutate(segment = findInterval(row_number(), cpts(cp) + 1) + 1)
+
+segments <- df %>%
+  group_by(segment) %>%
+  summarise(start = min(date), end = max(date), median_streams = median(streams))
+
+segments
+map_int(c(14, 30, 60), ~ ncpts(cpt.mean(x / sd(x), method = "PELT", minseglen = .x)))
+```
+
+\newpage
+
+# Summary: Spotify for Artist Data Analysis
+
+**Purpose:** This report looks at Joseph Deeb's Spotify for Artists data in order to understand how he can get more steady and frequent streams, and which factors he can actually influence. The analysis uses 1,036 days of daily metrics from January 1, 2024 to November 1, 2026, along with all-time streams for his 48 songs.
+
+```{r summary-chart, echo=FALSE, fig.height=2.8}
+ggplot(df, aes(date, streams)) +
+  geom_line(color = accent, linewidth = 0.4) +
+  annotate("text", x = as.Date("2024-11-21"), y = 848,
+           label = "  848 streams (Nov 21, 2024)", hjust = 0, size = 3.2) +
+  annotate("text", x = as.Date("2026-08-03"), y = 300,
+           label = "Aug 3–8, 2026  ", hjust = 1, size = 3.2) +
+  scale_x_date(date_labels = "%b %Y", date_breaks = "1 month") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7)) +
+  theme(panel.grid = element_blank()) +
+  labs(title = "Most days bring only a few streams, with two big spikes",
+       subtitle = "Daily streams, Jan 2024 – Nov 2026",
+       x = NULL, y = "Streams per day")
+```
+
+**Key findings:**
+
+As shown in the graph above, a typical day for Joseph is about 2 streams, with a few short spikes during the timeline of the data, the biggest being November 21, 2024 (848 streams) and August 3 to 8 of 2026. In the change point model, it was noted that some of Joseph's song releases lift his everyday streams to anywhere from 7 to 13 a day for periods that last 5 weeks to almost 4 months before they fall back to his baseline of 2. However, it's important to note that 10 releases in total had no impact on his streams, indicating that a song release alone doesn't guarantee higher streams. In terms of who was listening, each lift looked different. VOTE!, which featured many different voices, brought in his largest audience, but mostly through passive listening, and about half of his new followers left within a few weeks. His most recent lift, on the other hand, brought in a large audience that was mostly active and has lasted the longest. One last observation is that Joseph's core group of intentional listeners has been growing over time, with active share rising from 63% to 84% in his baseline periods.
+
+
+**Recommendations:**
+
+In terms of what this means for Joseph, releasing music more often is unlikely to raise his streams on its own. Instead, it may matter more how each release reaches people, so promoting his music on social media and at his weekly gigs, as well as continuing to collaborate with other artists and get his songs onto playlists like "This is Ruben Ramos," could help him reach new listeners and keep them coming back.
+
+*Note: This data only covers Spotify and Joseph's personal account, and the results show relationships rather than proof of what causes his streams to change.*
+
+\newpage
+\tableofcontents
+\newpage
+
+## Data Sources
+
+The two dataframes come directly from Artist, Joseph Deeb's, Spotify for Artists account. One (df) is his overall daily metrics from Jan 1, 2024 to Nov 1, 2026, where everyday is its own observation. Within each observation, the variables are: 
+
+- listeners that day
+- monthly listeners (*those who streamed in the past 28 days*)
+- monthly active listeners (*intentionally streamed music in the previous 28 days from active sources like the artist profile, release pages, or their own library and playlists*)
+- super listeners (*streamed 15 or more times in last 28 days*)
+- streams (*a stream is when a song is played for at least 30 sec*)
+- number of saves that day
+- playlist adds
+- followers (*number recorded that day*)
+
+The second dataframe (df_s) captures each of his published songs under his own Spotify account (*he has others with other bands that are not on his personal account*). Each observation has the song title, all time number of streams, and the release date.
+
+**Caveats:** Spotify for Artists only allows you to download data from the past two years plus the current year, which is why the daily data starts on January 1, 2024 even though Joseph's songs go back to 2007. The song data is also a little different from the daily data, since it records the all-time streams for each song, including streams from before 2024. This data was downloaded on November 14, 2026, which is about two weeks after the daily data ends, so the song totals can't really be compared to the daily streams and might not match the numbers on his public Spotify page exactly. Additionally, two release dates in the song data were only listed as the year, so I went back into Spotify for Artists to find the complete dates before changing the format to match the daily data. Lastly, it's important to note that all of these metrics, like what counts as a stream or an active listener, are defined by Spotify.
+
+## Distribution of Important Variables: Streams, Followers, Monthly Active Listeners
+
+```{r include=FALSE}
+df %>%
+  filter(streams >= 80) %>%
+  select(date, streams, listeners, saves, playlist_adds, is_release_day, days_since_release) %>%
+  arrange(date)
+```
+
+
+```{r include=FALSE}
+df %>%
+  count(monthly_active_listeners) %>%
+  slice_max(n, n = 1)
+
+df %>%
+  count(streams) %>%
+  slice_max(n, n = 1)
+
+df %>%
+  count(followers) %>%
+  slice_max(n, n = 1)
+```
+
+```{r include=FALSE}
+df %>% summarise(share_10_30 = mean(between(monthly_active_listeners, 10, 30)))
+
+min(df$monthly_active_listeners)
+
+df %>%
+  filter(between(monthly_active_listeners, 85, 105)) %>%
+  summarise(first_day = min(date), last_day = max(date), days = n())
+```
+
+```{r include=FALSE}
+df %>%
+  arrange(date) %>%
+  mutate(stretch = consecutive_id(followers == 68)) %>%
+  filter(followers == 68) %>%
+  group_by(stretch) %>%
+  summarise(start = min(date), end = max(date), days = n())
+```
+
+## Streams
+
+```{r fig.height=3, echo=FALSE}
+ggplot(df, aes(x = streams)) +
+  geom_histogram(
+    binwidth = 0.5,          
+    boundary = -0.25,
+    fill  = "#257de0",           
+    color = "white"           
+  ) +
+  scale_x_continuous(
+    trans  = scales::pseudo_log_trans(sigma = 1),
+    breaks = c(0, 1, 5, 20, 100, 300)
+  ) +
+  theme_classic() +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  ) +
+  labs(
+    title    = "Distribution of Daily Streams",
+    x = "Streams that day",
+    y = "Count"
+  )
+```
+
+```{r fig.height=3, echo=FALSE}
+df %>%
+  mutate(year = factor(year(date)),
+         day_type = cut(streams, breaks = c(-Inf, 0, 2, 5, 10, Inf),
+                        labels = c("0", "1-2", "3-5", "6-10", "11+"))) %>%
+  ggplot(aes(y = fct_rev(year), fill = day_type)) +
+  geom_bar(position = position_fill(reverse = TRUE), width = 0.6, color = "white") +
+  scale_fill_manual(values = c("#84b9f3", "#519ced", "#257de0", "#1b64be", "#0f4a96"),
+                    name = "Streams that day") +
+  scale_x_continuous(labels = scales::percent) +
+  theme(legend.position = "top",
+        panel.grid = element_blank()) +
+  labs(title = "Days with 3+ streams went from 44% in 2024 to 56% in 2026",
+       subtitle = "Share of days in each streams range, by year",
+       x = "Share of days", y = NULL)
+```
+
+Streams is an interesting variable because while most streams are concentrated around 0 to 5 each day, the distribution gives us a glimpse into days that had unusually high streams. While the visualization certainly doesn't explain when or why streams suddenly jumped, it signals to look into this in our later analysis. The most frequent value recorded was 1 stream a day, which was recorded 191 days. In terms of high stream days, it's important to note that the distribution doesn't highlight the highest stream day which was 11/21/2024 with a recorded 848 streams. The cluster in the graph around 300 streams contains 6 records stretching from 253 streams to 299 all being recorded from August 3rd to August 8th of 2026, indicating a solid week with a lot of engagement. 
+
+\newpage
+## Followers
+
+```{r fig.height=3, echo=FALSE}
+ggplot(df, aes(x = followers)) +
+  geom_histogram(
+    bins     = 15,
+    boundary = 0,
+    fill  = "#257de0",
+    color = "white"
+  ) +
+  scale_x_continuous(labels = scales::comma) +
+  theme_classic() +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  ) +
+  labs(
+    title = "Distribution of Followers",
+    x = "Followers",
+    y = "Count"
+  )
+```
+
+```{r fig.height=3, echo=FALSE}
+ggplot(df, aes(date, followers)) +
+  geom_step(color = "#0f4a96", linewidth = 0.6) +
+ scale_x_date(date_labels = "%b %Y", date_breaks = "1 month") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7)) +
+  theme(
+    panel.grid.major = element_blank(), 
+    panel.grid.minor = element_blank()  
+  ) +
+  labs(title = "Follower Growth Over Time",
+       x = NULL, y = "Followers")
+```
+
+In terms of followers, the distribution makes it clear that there are some values missing in the data, either indicating a sudden change in followers, since followers is a running total, or possibly missing data. However, in looking at the follower growth over time line graph (shown above), it is clear that there is a sudden jump from 49 to 68 followers in late November. Since there are no missing days in the data, the gap comes from this jump rather than missing data. This suggests that his biggest gains in followers come from a single event. The most frequent value of followers recorded was 49, which occurred 145 times throughout the data. This record of 49 followers starts 6/14/2024 and lasts for 20 days until it starts back up again in 7/19/2024 and lasts for 125 days, where it eventually increases to 68 in one day on 11/21/2024. This indicates that Joseph's follower momentum had not moved much for some time, particularly being stagnant at the 49 mark, where it eventually increased most likely indicating new foot traffic to the page for a specific reason. The analysis will look at this date Nov 21, 2024 more closely.
+
+\newpage
+## Monthly Active Listeners
+
+```{r fig.height=3, echo=FALSE}
+ggplot(df, aes(x = monthly_active_listeners)) +
+  geom_histogram(
+    binwidth = 5,
+    boundary = 0,
+    fill  = "#257de0",
+    color = "white"
+  ) +
+  theme_classic() +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  ) +
+  labs(
+    title    = "Monthly Active Listeners Distribution",
+    subtitle = "Those who intentionally streamed music in the previous 28 days from active sources",
+    x = "Monthly active listeners recorded that day",
+    y = "Count"
+  )
+```
+
+```{r fig.height=3, echo=FALSE}
+ggplot(df, aes(date, monthly_active_listeners)) +
+  geom_line(color = "#0f4a96", linewidth = 0.4) +
+ scale_x_date(date_labels = "%b %Y", date_breaks = "1 month") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7)) +
+  theme(
+    panel.grid.major = element_blank(), 
+    panel.grid.minor = element_blank()  
+  ) +
+  labs(title = "Monthly Active Listeners Over Time",
+       subtitle = "Unique listeners per day",
+       x = NULL, y = "Monthly Active Listeners")
+```
+
+Monthly active listeners is also an interesting distribution. For listeners to be considered active they need to engage with the artist's page by intentionally streaming music from active sources like the artist profile, release pages, or their own library and playlists. This distribution follows a similar trend as streams and followers in the sense that monthly active listeners are more frequently recorded in the lower end. The most common monthly active listeners recorded were 19 monthly active listeners, which was recorded 69 times. Since this is a 28-day count, it shows how many people chose his music over a whole month, not just one day. About 69% of days record monthly active listeners between 10 and 30, and the count never goes below 8 monthly active listeners. This indicates that Joseph has a small but consistent group of listeners who regularly interact with his music and content. As shown in the listener tiers chart below, on a typical day Joseph has about 30 monthly listeners and 21 monthly active listeners, but only 1 super listener, indicating that while many of his listeners come back on purpose, very few of them listen to his music heavily. The higher valued clump in the distribution (90 to 100) is more sporadic and occurred mainly between 12/6/2024 and 11/1/2026, which suggests a growing active audience over time. As shown in the Monthly Active Listeners line graph above, this growth is recent.
+
+```{r fig.height=2.2, echo=FALSE}
+
+tiers <- tibble(
+  tier = c("Monthly listeners", "Monthly active listeners", "Super listeners"),
+  median = c(median(df$monthly_listeners),
+             median(df$monthly_active_listeners),
+             median(df$super_listeners))
+) %>%
+  mutate(tier = factor(tier, levels = rev(tier)))
+
+ggplot(tiers, aes(median, tier)) +
+  geom_col(fill = accent, width = 0.5) +
+  geom_text(aes(label = median), hjust = -0.3, size = 3.5) +
+  theme(panel.grid = element_blank()) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.1))) +
+  labs(title = "The drop-off happens between returning and super listening",
+       subtitle = "Median count on a typical day, past 28 days",
+       x = "Listeners (median day)", y = NULL)
+```
+
+\newpage
+## What moves with streams?
+
+```{r summarise, include=FALSE}
+df %>% group_by(year = year(date)) %>% summarise(share_3plus = mean(streams >= 3))
+```
+
+```{r echo=FALSE}
+ggplot(df, aes(date)) +
+  geom_line(aes(y = streams, color = "Daily streams"), linewidth = 0.3) +
+  geom_line(aes(y = streams_28d_avg, color = "28-day average"), linewidth = 0.8) +
+  geom_rug(data = filter(df, is_release_day), aes(x = date, color = "Release day"),
+           sides = "b", length = unit(0.03, "npc")) +
+  scale_color_manual(values = c("Daily streams" = "#c2c2c2",
+                                "28-day average" = accent,
+                                "Release day" = "#f47230")) +
+  scale_x_date(breaks = seq(as.Date("2024-01-01"), as.Date("2026-10-01"), by = "3 months"),
+               minor_breaks = seq(as.Date("2024-01-01"), as.Date("2026-11-01"), by = "1 month"),
+               labels = function(x) ifelse(month(x) == 1, format(x, "%b\n%Y"), format(x, "%b")),
+               guide = guide_axis(minor.ticks = TRUE)) +
+  theme(legend.position = "top", panel.grid = element_blank(),
+        axis.line.x = element_line(color = "#c2c2c2"),
+        axis.ticks.x = element_line(color = "#c2c2c2")) +
+  labs(title = "Streams stay low between a few short spikes",
+       subtitle = "Daily streams and 28-day average; ticks mark song releases",
+       x = NULL, y = "Streams per day", color = NULL,
+       caption = "Source: Spotify for Artists")
+```
+
+In order to understand the relationship between streams and other variables within the data, some regressions will help demonstrate how listener metrics like playlist adds, saves, and followers might affect Joseph's streams. Along with these metrics, the regressions also test whether a song release or his recent streaming momentum, measured by his average streams over the previous 28 days, is connected to how many streams he gets on a given day. Since many of these metrics rise and fall on the same days as streams, it's important to look at not only what moves with streams but also what happens before streams go up, because only the latter could help Joseph plan for higher streaming days. It's also worth noting that these regressions show relationships rather than proving what causes streams to change. The table below summarizes each model, followed by a discussion of what each one shows.
+
+
+```{r models, include=FALSE}
+df <- df %>%
+  arrange(date) %>%
+  mutate(prev_28d_avg = lag(streams_28d_avg, 1),
+         cumulative_playlist_adds = cumsum(replace_na(playlist_adds, 0)),
+         saves_lag1 = lag(saves, 1),
+         streams_next_day = lead(streams, 1))
+
+lm2b     <- lm(streams ~ cumulative_playlist_adds, data = df)
+lm2c     <- lm(streams ~ cumulative_playlist_adds + date, data = df)
+lm3      <- lm(streams ~ saves, data = df)
+lm3_lag  <- lm(streams ~ saves_lag1, data = df)
+lm4      <- lm(streams ~ is_release_day, data = df)
+lm4_lead <- lm(streams_next_day ~ is_release_day, data = df)
+lm5      <- lm(streams ~ prev_28d_avg + playlist_adds + days_since_release + followers, data = df)
+```
+
+
+```{r reg-table, echo=FALSE}
+library(broom)
+
+models <- list(
+  "Saves (same day)"         = lm3,
+  "Saves (previous day)"     = lm3_lag,
+  "Cumulative playlist adds" = lm2b,
+  "Cumulative adds + date"   = lm2c,
+  "Release day"              = lm4,
+  "Day after release"        = lm4_lead,
+  "Previous 28-day average"  = lm5
+)
+
+map_dfr(models, function(m) {
+  t <- tidy(m) %>% filter(term != "(Intercept)") %>% slice(1)
+  tibble(Effect = round(t$estimate, 3),
+         `p-value` = scales::pvalue(t$p.value),
+         `R²` = round(glance(m)$r.squared, 3))
+}, .id = "Model") %>%
+  knitr::kable()
+```
+
+\newpage
+### Saves
+
+Saves are statistically significant when they are counted on the same day, but not when looking at the previous day's saves. This indicates that the relationship between same day saves and streams are likely not due to chance. On the same day, each additional save is associated with about 13.8 more streams and saves alone explain about 42% of the ups and downs in daily streams, more than any other variable tested. When looking at the playlist ads, streams, and saves over time graph, saves appear to be spiking on the same days are streams, signifying that saves follow streams rather than causing them. Because of this, saves are better seen as a sign that listeners connected with the music than as a way to raise streams. 
+
+```{r echo=FALSE}
+engagement_long <- df %>%
+  select(date, playlist_adds, saves, streams) %>%
+  pivot_longer(-date, names_to = "metric", values_to = "value") %>%
+  mutate(metric = recode(metric,
+                          playlist_adds = "Playlist Adds",
+                          saves = "Saves",
+                          streams = "Streams"))
+
+ggplot(engagement_long, aes(date, value, color = metric)) +
+  geom_line(linewidth = 0.4) +
+  facet_wrap(~metric, ncol = 1, scales = "free_y") +
+  scale_color_manual(values = c("Playlist Adds" = "#257de0",
+                                 "Saves" = "#1b64be",
+                                 "Streams" = "#0f4a96")) +
+  scale_x_date(date_labels = "%b %Y", date_breaks = "1 month") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7)) +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  ) +
+  guides(color = "none") +
+  labs(title = "Playlist Adds, Saves, and Streams Over Time",
+       subtitle = "NOTE: Each on its own scale to account for different frequencies",
+       x = NULL, y = "Count per day")
+```
+
+\newpage
+### Playlist adds
+
+Cumulative playlist adds, which are a running total of playlist adds for each day, are statistically significant on their own but only account for about 0.5% of the fluctuations in daily streams. Once the date is added to the model, playlist adds are no longer significant, because both playlist adds and streams grow over time, which makes it hard to tell whether streams are rising because of playlist adds or simply because time is passing. This doesn't mean playlist adds have no effect, but rather that this data can't separate their effect from Joseph's overall growth. Knowing which playlists his songs were added to and when would be needed to measure their impact more clearly. For example, according to the artist, VOTE! was added to a Spotify playlist titled "This is Ruben Ramos", a more widely followed artist who also appears on the song, in fall 2026, which may help explain the higher activity seen this fall.
+
+### Release days
+
+When looking at the relationship between release days and the day after a release, neither variable is statistically significant in its relationship with streams. This is supported when looking at Joseph's highest streamed song, VOTE!, which was released in Nov. 1, 2024 (2884 streams). Even though this song was released on the 1st of November, Joseph's streams didn't accelerate until Nov 21st. While it isn't certain that VOTE!'s release is a direct cause of the high stream day, it is a possible connection. If so, it suggests that a release's effect may build over several weeks instead of showing up right away, which a measure that only looks at the release day or the day after would miss.
+
+```{r fig.height=2.7, echo=FALSE}
+top10 <- df_s %>%
+  slice_max(streams, n = 10) %>%
+  mutate(song = fct_reorder(str_trunc(song, 40), streams),
+         highlight = streams == max(streams))
+
+ggplot(top10, aes(streams, song, fill = highlight)) +
+  geom_col(width = 0.6) +
+  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = "#c2c2c2"), guide = "none") +
+  scale_x_continuous(labels = scales::comma) +
+  theme(plot.margin = margin(5.5, 20, 5.5, 5.5),
+        panel.grid = element_blank()) +
+  labs(title = '"VOTE!" accounts for about a quarter of all Spotify streams',
+       subtitle = "All-time streams, top 10 of 48 songs",
+       x = "All-time streams", y = NULL)
+```
+
+### Momentum 
+
+The last model looks at Joseph's momentum, measured by his average daily streams over the previous 28 days, alongside playlist adds, days since his last release, and followers. The average only includes the 28 days before each day, so a high-streaming day isn't used to predict itself. Among these variables, momentum is the only one that is statistically significant. For every additional stream in his recent daily average, he gets about on average 0.3 more streams that day. In other words for every 10 additional streams in his daily average, a given daily stream count increases by 3. Playlist adds, days since release, and followers all show no clear link to streams once momentum is taken into account. Together, these variables explain only about 3.2% of the ups and downs in daily streams, which means most of what drives his streams on a given day is not captured in this data. Still, the finding suggests that streams build on themselves, so keeping listeners engaged after a strong stretch may matter more for Joseph than any single release or metric.
+
+
+
+
+
+\newpage
+## Change Point Model
+
+### Has the baseline of streams shifted?
+
+In order to understand whether Joseph's everyday streams have actually changed over time, a change point model was used to look for the dates where his typical number of streams shifted to a new level and stayed there. It's important to note that this model doesn't count single high days as a change, since each period has to last at least 30 days, which keeps days like the 848-stream day on 11/21/2024 from creating a new period on their own. To make sure the results weren't just a result of choosing 30 days, I also tested minimum period lengths of 2 weeks and 2 months, and the number of periods stayed about the same, ranging from 6 to 7. I chose 30 days because it is long enough to ignore single spikes but short enough to catch lifts that last a few weeks, and it lines up with Spotify's 28-day listener counts.
+
+
+
+*Table 1: Periods of steady streaming found by the changepoint model. Release near start covers 2 weeks before or after a period begins, and total releases counts all songs released during the period. Period 6 is still ongoing.*
+
+\footnotesize
+
+```{r periods-table, echo=FALSE}
+fmt <- function(d) paste0(month(d, label = TRUE), " ", day(d), ", ", year(d))
+
+segments %>%
+  rowwise() %>%
+  mutate(release = paste(str_trunc(df_s$song[df_s$release_date >= start - 14 &
+                                             df_s$release_date <= start + 14], 25),
+                         collapse = ", "),
+         releases_during = sum(df_s$release_date >= start & df_s$release_date <= end)) %>%
+  ungroup() %>%
+  mutate(days    = as.numeric(end - start) + 1,
+         Length  = ifelse(days < 60, paste(round(days / 7), "weeks"),
+                          paste(round(days / 30.4, 1), "months")),
+         Start   = fmt(start),
+         End     = fmt(end),
+         release = ifelse(release == "", "None", release)) %>%
+  select(Period = segment, Start, End, `Median streams/day` = median_streams, Length,
+         `Release near start` = release, `Total releases` = releases_during) %>%
+  knitr::kable(format = "latex", booktabs = TRUE,
+               align = c("c", "l", "l", "c", "l", "l", "c"))
+```
+
+\normalsize
+
+### Discussion
+
+The table above indicates the median streams per day for each period, each with their own respective start and end dates, length, and any song released within the first 2 weeks of the period, if applicable. Periods with no song released within 2 weeks of the start consistently had a median of 2 streams per day, suggesting a baseline when no song releases occur. In periods 2, 4, and 6, median streams per day were 7, 13, and 8, which is about three to six times higher than the periods without a song release, indicating that song releases are followed by higher streams for some time. 
+
+It's also important to note that periods without a song release in the first 2 weeks seem to last much longer, lasting anywhere from about 3 to 13 months, compared to periods with a song release, which lasted from about 5 weeks to just under 4 months before streams went back down to 2 a day. This suggests that the lift from a song release doesn't last forever. Additionally, 10 total songs were released during the baseline periods without changing his streams, indicating that a song release alone doesn't guarantee higher streams. The number of releases also doesn't seem to matter much, since period 4 had only 2 releases but the highest median of 13 streams a day, while period 5 had 6 releases and stayed at 2. Period 2 also included 9 releases, so its lift may come from a burst of new music rather than VOTE! alone. One last observation is that the most recent and ongoing period (period 6) is the longest lasting period among those with a song release, which could possibly be connected to VOTE! being added to a playlist by Ruben Ramos this fall. 
+
+In terms of what this means for Joseph, releasing more often is unlikely to raise his streams on its own. Instead, it may matter more which releases get attention, so focusing on promoting certain releases or getting them onto larger playlists could help keep his streams above his baseline for longer.
+
+\newpage
+## Active vs Passive Listeners
+
+### Why do some releases lift Joseph's streams while others don't?
+
+```{r active-share, include=FALSE}
+df %>%
+  mutate(active_share = monthly_active_listeners / monthly_listeners) %>%
+  group_by(segment) %>%
+  summarise(median_streams = median(streams),
+            monthly_listeners = median(monthly_listeners),
+            active_share = median(active_share))
+```
+
+*Table 2: Median monthly listeners and the share who listened actively, by period.*
+
+\footnotesize
+
+```{r active-table, echo=FALSE, fig.align='center'}
+df %>%
+  group_by(Period = segment) %>%
+  summarise(`Median streams/day` = median(streams),
+            `Monthly listeners` = median(monthly_listeners),
+            `Active share` = scales::percent(median(monthly_active_listeners / monthly_listeners),
+                                             accuracy = 1)) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, align = "c")
+```
+\normalsize
+
+### Discussion 
+
+Based on the table above, there doesn't seem to be a strong relationship between active listener share and median streams per segment. However, what the table does tell us is what each high lift segment looked like in terms of listeners. Period 2, which started with VOTE!'s release, had the most monthly listeners at 129, but the lowest active share at 41%, indicating that many new listeners came across his music passively. This makes sense considering that VOTE! contained about 6 different voices on the song itself, and included around 15 in the music video, which significantly increases the likelihood that new listeners would engage with Joseph's content. This also lines up with the follower increase on 11/21/2024, where Joseph gained 19 followers and then lost about half of them within a few weeks. 
+
+Period 4, on the other hand, had fewer monthly listeners at 69, but 88% of them were active and it had the highest median of 13 streams a day, suggesting his existing listeners were engaging more. Period 6 had both a large audience of 115 monthly listeners and an 89% active share, and is also the longest lasting lift, which suggests new listeners are choosing to come back to his music on their own. One last observation is that even in the baseline periods, active share grew from 63% to 84%, indicating that Joseph's core group of intentional listeners has been strengthening over time even when his streams stayed flat.
+
+\newpage
+## Conclusions
+### Findings and Recommendations
+
+A typical day for Joseph Deeb is about 2 streams, with a few short spikes during the timeline of the data. One of these spikes was November 21, 2024 (848 streams) and the other period was August 3 to 8 of 2026 (range from 250 to 300 a day). In the change point model, it was noted that some of Joseph's song releases lift everyday streams for periods that last 5 weeks to almost 4 months before they fall back to the baseline of 2. As noted previously 10 releases in total had no impact on streams for Joseph Deeb within their respective periods. While this made me consider that this may be due to a difference in active vs passive listeners in these periods, in calculating for active listener share it wasn't consistent with the lifts. However, it did show that the lifts happened in different ways. VOTE!'s release brought in the largest audience, but mostly through passive listening, and many of those listeners did not stay, while the most recent lift brought in a large audience that was mostly active. In terms of the regressions, saves were found to follow streams rather than cause them, and while recent momentum was linked to higher streams, the variables in this data only explained a small part of the ups and downs in his daily streams. Lastly, Joseph's group of intentional listeners has been growing over time, with active share in the baseline periods rising from 63% to 84%, even when his streams stayed flat.
+
+### Limitations
+
+In terms of limitations, there are a few things to keep in mind when looking at this analysis. The data only covers Spotify listening data, so any data from Apple Music, YouTube, or other platforms isn't included, which means this isn't a complete picture of Joseph's audience. The data also only covers his personal Spotify account and doesn't include the music he has released with other bands such as Micky and the Motorcars. Spotify for Artists also doesn't allow you to download listener locations, so I wasn't able to look into regional or locational trends among listeners. Additionally, the exports only go back to Jan 1 of 2024 due to the platform's restrictions, so I couldn't compare these results to his earlier releases. The song data only records all-time streams for each song, which makes it hard to say with certainty which song caused a spike on a given day. There is also no record of outside events like social media posts, gigs, or the exact date VOTE! was added to the Ruben Ramos playlist, so some of the spikes are still unexplained.
+
+
+
+## References
+
+Deeb, J. (2026a). *Daily audience metrics, January 1, 2024 – November 1, 2026* [Data set]. Spotify for Artists. Retrieved November 1, 2026, from https://artists.spotify.com
+
+Deeb, J. (2026b). *Song catalog: All-time streams and release dates* [Data set]. Spotify for Artists. Retrieved November 14, 2026, from https://artists.spotify.com
+
+Spotify. (n.d.). *Audience segments on Spotify*. Retrieved December 5, 2026, from https://support.spotify.com/us/artists/article/audience-segments-on-spotify/
+
+Killick, R., & Eckley, I. A. (2014). changepoint: An R package for changepoint analysis. *Journal of Statistical Software, 58*(3), 1–19. https://www.jstatsoft.org/article/view/v058i03
+
+Killick, R., Haynes, K., & Eckley, I. A. (2024). *changepoint: An R package for changepoint analysis* (Version 2.3) [R package]. https://CRAN.R-project.org/package=changepoint
+
+\newpage
+## LLM statement
+
+For this project, I mainly used Claude (Opus 5.5) as a coding and editing partner. I also used Gemini Hydrogen on Low thinking to check the final version against the instructions. It was most helpful in identifying packages and models that fit my questions, like the changepoint model, and in debugging R issues such as chunks running out of order, date formats not matching between datasets, and tables running off the page in the PDF. It also helped me improve graphs I had already made by tightening titles, axis labels, colors, and spacing, although getting these right took a lot of back and forth. I initially rejected most of its recommendations for the distribution section, since many of them felt unintuitive or overly complicated, but working through them did push me to use more than just histograms. I also had to push back and correct it at times. Its first suggestions for log-scaled histograms created gaps and uneven bars, it assumed VOTE! caused the November 2024 spike before I had evidence, and it initially dismissed the Ruben Ramos playlist as a factor in the most recent lift until I pointed out that listeners could find Joseph through the playlist and then seek out his music on their own. I also tried CausalImpact with its help, but the result only confirmed what the graphs already showed, so I left it out. Overall, debugging and formatting were the easiest things to use it for, checking its claims against the data took the most effort. In the future, I would give it my full file and the assignment requirements from the start, and I would continue to verify every number it suggests before using it. 
